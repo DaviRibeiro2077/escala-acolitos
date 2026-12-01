@@ -766,11 +766,18 @@ window.__GH=true;
           clearTimeout(timer);
           var arr=missasDe(state.com).slice(); arr.splice(r.i,1); saveMissas(state.com,arr);
         });
+        var tg=el('button',{class:'btn small',type:'button',text:r.ms.completa?'Mudar para simples':'Mudar para completa'});
+        tg.addEventListener('click',function(){
+          var arr=missasDe(state.com).slice();
+          arr[r.i]=Object.assign({},arr[r.i],{completa:!arr[r.i].completa});
+          saveMissas(state.com,arr);
+          toast('Escala '+(arr[r.i].completa?'completa':'simples')+': '+DOW[arr[r.i].dow]+' '+arr[r.i].hora+'. A disponibilidade foi mantida.');
+        });
         list.appendChild(el('div',{class:'hrow'},
           el('span',{class:'hn',text:DOW[r.ms.dow]}),
           el('span',{class:'ht',text:r.ms.hora}),
           el('span',{class:'pill '+(r.ms.completa?'ok':'idle'),text:r.ms.completa?'Escala completa':'Escala simples'}),
-          rm));
+          tg,rm));
       });
   }
   $('#h-add').addEventListener('click',function(){
@@ -938,6 +945,13 @@ window.__GH=true;
     });
     ctrl.appendChild(el('div',{class:'hh'},el('label',{class:'lab',for:'h-'+m.key,text:'Horário'}),hi));
     if(m.extra){
+      var tgx=el('button',{class:'btn small',type:'button',text:m.completa?'Mudar para simples':'Mudar para completa'});
+      tgx.addEventListener('click',function(){
+        var ex=state.extras[m.id]||{};
+        state.db.doc('extras/'+m.id).set(Object.assign({},ex,{completa:!m.completa}))
+          .catch(function(){ toast('Não foi possível alterar o tipo da escala.'); });
+      });
+      ctrl.appendChild(tgx);
       var del=el('button',{class:'btn small',type:'button',text:'Excluir missa'});
       var armed=false, timer;
       del.addEventListener('click',function(){
