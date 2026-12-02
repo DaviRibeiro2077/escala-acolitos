@@ -98,7 +98,7 @@ input[type=text]:focus,input[type=date]:focus,input[type=time]:focus,select:focu
 .notice{padding:12px 14px;border-radius:5px;background:var(--warn-soft);color:var(--warn);font-size:14px}
 
 .filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-width:420px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr));gap:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr));gap:14px;align-items:start}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
 .card-head{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:baseline}
 .card-head h3{text-transform:capitalize}
@@ -684,9 +684,6 @@ window.__GH=true;
     state.comAco=validCom(sel.value); lsSet('acolitos-com',state.comAco); setStatus(''); buildSlots();
   });
 
-  function outroAparelho(nome){
-    return 'Já existe uma resposta com o nome "'+nome+'" enviada de outro celular ou navegador. Se for outra pessoa, use nome e sobrenome. Se for você, peça a um coordenador para remover a resposta antiga e envie de novo.';
-  }
   function loadMine(){
     var nome=clean($('#nome').value), id=slugify(nome);
     lsSet('acolitos-nome',nome);
@@ -695,18 +692,12 @@ window.__GH=true;
       state.loaded=id;
       if(snap.exists){
         var d=snap.data()||{};
-        state.loadedExists=true; state.loadedUid=(typeof d.uid==='string')?d.uid:'';
-        if(state.loadedUid && state.loadedUid!==state.uid && !state.editor){
-          state.mine=new Set(); state.loadedComs=[]; $('#obs').value=''; syncChecks();
-          setStatus(outroAparelho(nome),'err');
-          return;
-        }
         state.mine=new Set(Object.keys(d.datas||{}));
         state.loadedComs=Array.isArray(d.coms)?d.coms:[];
         $('#obs').value=d.obs||'';
         syncChecks();
         setStatus('Suas respostas anteriores foram carregadas.','ok');
-      } else { state.loadedExists=false; state.loadedUid=''; state.loadedComs=[]; setStatus(''); }
+      } else { state.loadedComs=[]; setStatus(''); }
     }).catch(function(){});
   }
   $('#nome').addEventListener('change',loadMine);
@@ -719,16 +710,13 @@ window.__GH=true;
     var datas={}; state.mine.forEach(function(k){ datas[k]=true; });
     var coms=state.loadedComs.slice(); if(coms.indexOf(state.comAco)<0) coms.push(state.comAco);
     var btn=$('#salvar'); btn.disabled=true; setStatus('Enviando…');
-    // Coordenador editando a resposta de outra pessoa mantém o dono original.
-    var dono=(state.editor && state.loaded===id && state.loadedExists) ? (state.loadedUid||'') : (state.uid||'');
     state.db.doc('disponibilidade/'+id).set({
-      nome:nome, datas:datas, coms:coms, obs:$('#obs').value.trim().slice(0,300), atualizado:new Date().toISOString(), uid:dono
+      nome:nome, datas:datas, coms:coms, obs:$('#obs').value.trim().slice(0,300), atualizado:new Date().toISOString()
     }).then(function(){
-      state.loaded=id; state.loadedComs=coms; state.loadedExists=true; state.loadedUid=dono;
+      state.loaded=id; state.loadedComs=coms;
       setStatus('Enviado, '+nome.split(' ')[0]+'. Você pode voltar e mudar quando precisar.','ok');
     }).catch(function(e){
-      if(e&&e.code==='permission-denied') setStatus(outroAparelho(nome),'err');
-      else setStatus('Não foi possível enviar. Verifique a internet e tente de novo.','err');
+      setStatus('Não foi possível enviar. Verifique a internet e tente de novo.','err');
     }).then(function(){ btn.disabled=false; });
   });
 
@@ -1353,7 +1341,6 @@ window.__GH=true;
   var use=function(n){ return (window.claude&&window.claude.use)?window.claude.use(n):Promise.resolve(null); };
   Promise.all([use('db'),use('user'),use('downloads'),use('auth')]).then(function(r){
     var db=r[0], user=r[1];
-    state.uid=(r[3]&&r[3].uid)?r[3].uid():null;
     state.db=db; state.dl=r[2];
     if(!db){ $('#dbnotice').hidden=false; return; }
     function snapMap(snap,fn){ var o={}; snap.docs.forEach(function(d){ o[d.id]=fn?fn(d):d.data(); }); return o; }
