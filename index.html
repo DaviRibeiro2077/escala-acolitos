@@ -318,7 +318,7 @@ details.block[open]>summary{margin-bottom:12px}
       </datalist>
       <div class="row between cardtools" id="cardtools" hidden>
         <span class="sub" id="resumo"></span>
-        <span class="row"><button class="btn small" type="button" id="exp-todos">Expandir todos</button><button class="btn small" type="button" id="rec-todos">Recolher todos</button></span>
+        <span class="row"><button class="btn primary small" type="button" id="auto-fill">Preencher automaticamente</button><button class="btn small" type="button" id="exp-todos">Expandir todos</button><button class="btn small" type="button" id="rec-todos">Recolher todos</button></span>
       </div>
       <div id="cards" class="cards"><div class="empty">Carregando…</div></div>
 
@@ -391,8 +391,10 @@ window.__GH=true;
       },
       collection:function(p){
         var c=S.collection(fs,p);
+        function listen(q){ return function(n,e){ return S.onSnapshot(q,function(s){ n({docs:s.docs.map(sd)}); },function(er){ if(e) e(er); }); }; }
         return {
-          onSnapshot:function(n,e){ return S.onSnapshot(c,function(s){ n({docs:s.docs.map(sd)}); },function(er){ if(e) e(er); }); }
+          onSnapshot:listen(c),
+          where:function(f,op,v){ return {onSnapshot:listen(S.query(c,S.where(f,op,v)))}; }
         };
       }
     };
@@ -413,6 +415,7 @@ window.__GH=true;
   function authFor(F){
     return {
       email:function(){ var u=F.auth.currentUser; return (u&&!u.isAnonymous)?u.email:null; },
+      uid:function(){ var u=F.auth.currentUser; return u?u.uid:null; },
       login:function(){ return F.U.signInWithPopup(F.auth,new F.U.GoogleAuthProvider()).then(function(){ location.reload(); }); },
       logout:function(){ return F.U.signOut(F.auth).then(function(){ location.reload(); }); }
     };
@@ -446,7 +449,6 @@ window.__GH=true;
   };
 })();
 </script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 (function(){
   var $ = function(s){ return document.querySelector(s); };
@@ -510,7 +512,15 @@ window.__GH=true;
   }
   function toMin(h){ var r=String(h||'').match(/^(\d+)h(\d{2})?$/); return r?Number(r[1])*60+(r[2]?Number(r[2]):0):0; }
   function hhmm(h){ var r=String(h).match(/^(\d+)h(\d{2})?$/); return pad(Number(r[1]))+(r[2]||'00'); }
-  function nomeDe(id){ return (state.disp[id] && state.disp[id].nome) || id; }
+  var PARTIC={de:1,da:1,do:1,das:1,dos:1,e:1,di:1,du:1};
+  function nomeBonito(n){
+    return String(n||'').trim().split(/\s+/).map(function(w,i){
+      var lw=w.toLocaleLowerCase('pt-BR');
+      if(i>0&&PARTIC[lw]) return lw;
+      return w.charAt(0).toLocaleUpperCase('pt-BR')+w.slice(1);
+    }).join(' ');
+  }
+  function nomeDe(id){ return nomeBonito((state.disp[id] && state.disp[id].nome) || id); }
   function el(tag,attrs){
     var e=document.createElement(tag);
     if(attrs){ Object.keys(attrs).forEach(function(k){
@@ -674,6 +684,9 @@ window.__GH=true;
     state.comAco=validCom(sel.value); lsSet('acolitos-com',state.comAco); setStatus(''); buildSlots();
   });
 
+  function outroAparelho(nome){
+    return 'Já existe uma resposta com o nome "'+nome+'" enviada de outro celular ou navegador. Se for outra pessoa, use nome e sobrenome. Se for você, peça a um coordenador para remover a resposta antiga e envie de novo.';
+  }
   function loadMine(){
     var nome=clean($('#nome').value), id=slugify(nome);
     lsSet('acolitos-nome',nome);
@@ -682,12 +695,18 @@ window.__GH=true;
       state.loaded=id;
       if(snap.exists){
         var d=snap.data()||{};
+        state.loadedExists=true; state.loadedUid=(typeof d.uid==='string')?d.uid:'';
+        if(state.loadedUid && state.loadedUid!==state.uid && !state.editor){
+          state.mine=new Set(); state.loadedComs=[]; $('#obs').value=''; syncChecks();
+          setStatus(outroAparelho(nome),'err');
+          return;
+        }
         state.mine=new Set(Object.keys(d.datas||{}));
         state.loadedComs=Array.isArray(d.coms)?d.coms:[];
         $('#obs').value=d.obs||'';
         syncChecks();
         setStatus('Suas respostas anteriores foram carregadas.','ok');
-      } else { state.loadedComs=[]; setStatus(''); }
+      } else { state.loadedExists=false; state.loadedUid=''; state.loadedComs=[]; setStatus(''); }
     }).catch(function(){});
   }
   $('#nome').addEventListener('change',loadMine);
@@ -700,13 +719,16 @@ window.__GH=true;
     var datas={}; state.mine.forEach(function(k){ datas[k]=true; });
     var coms=state.loadedComs.slice(); if(coms.indexOf(state.comAco)<0) coms.push(state.comAco);
     var btn=$('#salvar'); btn.disabled=true; setStatus('Enviando…');
+    // Coordenador editando a resposta de outra pessoa mantém o dono original.
+    var dono=(state.editor && state.loaded===id && state.loadedExists) ? (state.loadedUid||'') : (state.uid||'');
     state.db.doc('disponibilidade/'+id).set({
-      nome:nome, datas:datas, coms:coms, obs:$('#obs').value.trim().slice(0,300), atualizado:new Date().toISOString()
+      nome:nome, datas:datas, coms:coms, obs:$('#obs').value.trim().slice(0,300), atualizado:new Date().toISOString(), uid:dono
     }).then(function(){
-      state.loaded=id; state.loadedComs=coms;
+      state.loaded=id; state.loadedComs=coms; state.loadedExists=true; state.loadedUid=dono;
       setStatus('Enviado, '+nome.split(' ')[0]+'. Você pode voltar e mudar quando precisar.','ok');
     }).catch(function(e){
-      setStatus('Não foi possível enviar. Verifique a internet e tente de novo.','err');
+      if(e&&e.code==='permission-denied') setStatus(outroAparelho(nome),'err');
+      else setStatus('Não foi possível enviar. Verifique a internet e tente de novo.','err');
     }).then(function(){ btn.disabled=false; });
   });
 
@@ -728,6 +750,8 @@ window.__GH=true;
   function allowedComs(){ return COMUNIDADES.filter(function(c){ return !state.allowed||state.allowed.indexOf(c.id)>=0; }); }
   window.__setAllowedComs=function(list){
     state.allowed=Array.isArray(list)?list:null;
+    state.allowedKnown=true;
+    subEscala();
     var ok=allowedComs();
     if(ok.length&&!ok.some(function(c){ return c.id===state.com; })) state.com=ok[0].id;
     renderEscala();
@@ -792,11 +816,43 @@ window.__GH=true;
   });
 
   var chain={};
+  function comDaChave(k){
+    if(k.indexOf('x-')===0){ var ex=state.extras[k.slice(2)]; return (ex&&ex.com)||''; }
+    return k.split('_')[0];
+  }
+  // Escuta a escala: tudo (dono/sem restrição) ou só as comunidades liberadas.
+  var escSubs=[], escPorCom={}, escChave=null;
+  function subEscala(){
+    if(!state.db||!state.editor) return;
+    var ch=JSON.stringify(state.allowed);
+    if(ch===escChave) return;
+    escChave=ch;
+    escSubs.forEach(function(u){ try{ u(); }catch(e){} }); escSubs=[]; escPorCom={}; state.escala={};
+    function junta(){
+      var o={}; Object.keys(escPorCom).forEach(function(c){ Object.assign(o,escPorCom[c]); });
+      state.escala=o; renderEscala();
+    }
+    function mapa(snap){ var o={}; snap.docs.forEach(function(d){ o[d.id]=JSON.parse(JSON.stringify(d.data())); }); return o; }
+    var erro=function(){ toast('Não foi possível carregar a escala.'); };
+    if(state.allowed===null){
+      escSubs.push(state.db.collection('escala').onSnapshot(function(snap){
+        escPorCom.todas=mapa(snap); junta();
+        // Migração: escalas antigas ganham o campo da comunidade.
+        Object.keys(escPorCom.todas).forEach(function(k){ var d=escPorCom.todas[k]; if(!d.com&&comDaChave(k)) persist(k); });
+      },erro));
+    } else {
+      state.allowed.forEach(function(c){
+        escSubs.push(state.db.collection('escala').where('com','==',c).onSnapshot(function(snap){ escPorCom[c]=mapa(snap); junta(); },erro));
+      });
+      junta();
+    }
+  }
   function persist(k){
     if(!state.db) return;
+    var cur=state.escala[k]||{};
+    var dados=JSON.parse(JSON.stringify({data:k,com:comDaChave(k)||cur.com||'',funcoes:cur.funcoes||{},solene:!!cur.solene,obs:cur.obs||'',fx:cur.fx||[]}));
     chain[k]=(chain[k]||Promise.resolve()).then(function(){
-      var cur=state.escala[k]||{};
-      return state.db.doc('escala/'+k).set({data:k,funcoes:cur.funcoes||{},solene:!!cur.solene,obs:cur.obs||'',fx:cur.fx||[]});
+      return state.db.doc('escala/'+k).set(dados);
     }).catch(function(){ toast('Não foi possível salvar a escala. Tente de novo.'); });
   }
   function setFunc(k,fid,val){
@@ -887,7 +943,11 @@ window.__GH=true;
       function group(label,list){
         if(!list.length) return;
         var g=el('optgroup',{label:label});
-        list.forEach(function(id){ g.appendChild(el('option',{value:id,text:nomeDe(id)})); });
+        list.forEach(function(id){
+          var n=(state.cnt&&state.cnt[id])||0, dk=key(m.date);
+          var noDia=state.dia&&state.dia[dk]&&state.dia[dk][id]&&id!==cur;
+          g.appendChild(el('option',{value:id,text:nomeDe(id)+(n?' ('+n+'x)':'')+(noDia?' · já escalado neste dia':'')}));
+        });
         s.appendChild(g);
       }
       group('Disponíveis',avail.filter(livre));
@@ -976,6 +1036,50 @@ window.__GH=true;
     head.addEventListener('keydown',function(ev){ if(ev.key==='Enter'||ev.key===' '){ ev.preventDefault(); alterna(); } });
     return card;
   }
+  // Quantas vezes cada acólito está escalado no mês (todas as comunidades) e em quais dias.
+  function contagemMes(){
+    var cnt={}, dia={};
+    if(!state.from) return {cnt:cnt,dia:dia};
+    COMUNIDADES.forEach(function(c){
+      allMasses(state.from,state.to,c.id).forEach(function(m){
+        var a=(state.escala[m.key]||{}).funcoes||{}, dk=key(m.date);
+        funcsOf(m).forEach(function(f){
+          var id=a[f.id]; if(!id) return;
+          cnt[id]=(cnt[id]||0)+1;
+          (dia[dk]=dia[dk]||{})[id]=(dia[dk][id]||0)+1;
+        });
+      });
+    });
+    return {cnt:cnt,dia:dia};
+  }
+  function preencherAuto(){
+    var hoje=key(new Date()), c=contagemMes(), cnt=c.cnt, dia=c.dia, feitas=0, vazias=0;
+    (state.lastMasses||[]).forEach(function(m){
+      var dk=key(m.date);
+      if(dk<hoje) return;
+      var cur=state.escala[m.key]||{data:m.key,funcoes:{}}, f=Object.assign({},cur.funcoes), mudou=false;
+      var naMissa=function(id){ return Object.keys(f).some(function(k){ return f[k]===id; }); };
+      funcsOf(m).forEach(function(fn){
+        if(fn.opc||f[fn.id]) return;
+        var cand=Object.keys(state.disp).filter(function(id){
+          var d=state.disp[id]; return d&&d.datas&&d.datas[m.key]&&!naMissa(id);
+        });
+        if(!cand.length){ vazias++; return; }
+        cand.forEach(function(id){ cand['_r'+id]=Math.random(); });
+        cand.sort(function(a,b){
+          var da=(dia[dk]&&dia[dk][a])?1:0, db=(dia[dk]&&dia[dk][b])?1:0;
+          return (da-db)||((cnt[a]||0)-(cnt[b]||0))||(cand['_r'+a]-cand['_r'+b]);
+        });
+        var id=cand[0];
+        f[fn.id]=id; mudou=true; feitas++;
+        cnt[id]=(cnt[id]||0)+1; (dia[dk]=dia[dk]||{})[id]=(dia[dk][id]||0)+1;
+      });
+      if(mudou){ state.escala[m.key]=Object.assign({},cur,{data:m.key,funcoes:f}); persist(m.key); }
+    });
+    renderEscala();
+    if(!feitas&&!vazias) toast('Nada para preencher: as funções obrigatórias já estão preenchidas.');
+    else toast('Preenchidas '+feitas+' funções.'+(vazias?' '+vazias+' ficaram vazias por falta de acólitos disponíveis.':' Revise antes de enviar.'));
+  }
   function resumoMissas(masses){
     var comp=0, rep=0;
     masses.forEach(function(m){
@@ -985,6 +1089,14 @@ window.__GH=true;
     });
     return comp+' de '+masses.length+' missas com a escala completa';
   }
+  (function(){
+    var b=$('#auto-fill'), armed=false, t;
+    b.addEventListener('click',function(){
+      if(!armed){ armed=true; b.textContent='Confirmar: preencher vazios'; t=setTimeout(function(){ armed=false; b.textContent='Preencher automaticamente'; },5000); return; }
+      clearTimeout(t); armed=false; b.textContent='Preencher automaticamente';
+      preencherAuto();
+    });
+  })();
   $('#exp-todos').addEventListener('click',function(){ (state.lastMasses||[]).forEach(function(m){ state.openCards.add(m.key); }); renderEscala(); });
   $('#rec-todos').addEventListener('click',function(){ state.openCards.clear(); renderEscala(); });
 
@@ -1048,6 +1160,7 @@ window.__GH=true;
     $('#extra-box').hidden=false;
     if(state.from){ $('#x-data').min=state.from; $('#x-data').max=state.to; }
     var masses=allMasses(state.from,state.to,state.com);
+    var cm=contagemMes(); state.cnt=cm.cnt; state.dia=cm.dia;
     if(!masses.length){
       cards.appendChild(el('div',{class:'empty',text:missasDe(state.com).length
         ? 'Não há missas neste mês.'
@@ -1156,16 +1269,45 @@ window.__GH=true;
         y+=tot+8;
       }
     });
+    var tp=doc.getNumberOfPages?doc.getNumberOfPages():1;
+    var cab=comDe(state.com).nome+'  ·  '+cap(MES[viewMonth.getMonth()])+' de '+viewMonth.getFullYear();
+    for(var pg=1;pg<=tp;pg++){
+      if(doc.setPage) doc.setPage(pg);
+      doc.setFont('helvetica','normal'); doc.setFontSize(8.5); col(MUTE);
+      if(pg>1){
+        doc.text('Escala dos Acólitos  ·  '+cab,M,11);
+        stroke([224,231,226]); doc.setLineWidth(.2); doc.line(M,13,W-M,13);
+      }
+      if(tp>1) doc.text('Página '+pg+' de '+tp,W/2,H-8,{align:'center'});
+    }
     return doc.output('arraybuffer');
   }
 
+  // A biblioteca do PDF só é baixada quando o coordenador pede o PDF.
+  var jspdfP=null;
+  function carregaJsPdf(){
+    if(window.jspdf&&window.jspdf.jsPDF) return Promise.resolve();
+    if(jspdfP) return jspdfP;
+    jspdfP=new Promise(function(res,rej){
+      var sc=document.createElement('script');
+      sc.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+      sc.onload=function(){ res(); }; sc.onerror=function(){ jspdfP=null; rej(); };
+      document.head.appendChild(sc);
+    });
+    return jspdfP;
+  }
   $('#pdf').addEventListener('click',function(){
     if(!state.dl){ toast('Download indisponível aqui. Use Copiar texto.'); return; }
+    var btn=$('#pdf'); btn.disabled=true;
+    carregaJsPdf().then(gerarPdf,function(){ toast('Não foi possível carregar o gerador de PDF. Verifique a internet.'); })
+      .then(function(){ btn.disabled=false; });
+  });
+  function gerarPdf(){
     var buf=null; try{ buf=buildPdf(); }catch(e){}
     if(!buf){ toast('Não foi possível gerar o PDF.'); return; }
-    state.dl.save({filename:'escala-'+state.com+'-'+state.from.slice(0,7)+'.pdf',data:buf}).then(function(){ toast('PDF salvo.'); })
+    return state.dl.save({filename:'escala-'+state.com+'-'+state.from.slice(0,7)+'.pdf',data:buf}).then(function(){ toast('PDF salvo.'); })
       .catch(function(e){ if(e&&e.code==='declined') return; toast('Não foi possível baixar o PDF.'); });
-  });
+  }
 
   /* ---------- missa extra ---------- */
   function resetExtra(){
@@ -1209,8 +1351,9 @@ window.__GH=true;
   var saved=lsGet('acolitos-nome'); if(saved) $('#nome').value=saved;
 
   var use=function(n){ return (window.claude&&window.claude.use)?window.claude.use(n):Promise.resolve(null); };
-  Promise.all([use('db'),use('user'),use('downloads')]).then(function(r){
+  Promise.all([use('db'),use('user'),use('downloads'),use('auth')]).then(function(r){
     var db=r[0], user=r[1];
+    state.uid=(r[3]&&r[3].uid)?r[3].uid():null;
     state.db=db; state.dl=r[2];
     if(!db){ $('#dbnotice').hidden=false; return; }
     function snapMap(snap,fn){ var o={}; snap.docs.forEach(function(d){ o[d.id]=fn?fn(d):d.data(); }); return o; }
@@ -1228,9 +1371,7 @@ window.__GH=true;
       $('#tabs').hidden=false; $('#aberto-row').hidden=false;
       $('#horarios-box').open = missasDe(state.com).length===0;
       db.collection('disponibilidade').onSnapshot(function(snap){ state.disp=snapMap(snap); renderEscala(); },function(){ toast('Não foi possível carregar as respostas.'); });
-      db.collection('escala').onSnapshot(function(snap){
-        state.escala=snapMap(snap,function(d){ return JSON.parse(JSON.stringify(d.data())); }); renderEscala();
-      },function(){ toast('Não foi possível carregar a escala.'); });
+      if(!window.__GH||state.allowedKnown) subEscala();
       renderEscala();
       if(location.hash==='#escala') showTab('escala');
     });
