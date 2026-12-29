@@ -555,7 +555,9 @@ window.__GH=true;
       var w=c.getDay(), dk=key(c);
       cfg.forEach(function(ms){
         var h=normHora(ms.hora);
-        if(ms.dow===w&&h) out.push({key:cid+'_'+dk+'_'+hhmm(h),com:cid,dow:w,date:new Date(c),hora:h,completa:!!ms.completa});
+        if(ms.dow!==w||!h) return;
+        var k=cid+'_'+dk+'_'+hhmm(h);
+        out.push({key:k,com:cid,dow:w,date:new Date(c),hora:h,titulo:(state.horarios[k]||{}).nome||'',completa:!!ms.completa});
       });
       c=addDays(c,1);
     }
@@ -658,7 +660,7 @@ window.__GH=true;
         el('span',{class:'w',text:DOWS[m.dow]}),
         el('span',{class:'d',text:dm(m.date)}),
         el('span',{class:'t',text:massHora(m)}),
-        m.extra?el('span',{class:'x',text:m.titulo}):null
+        m.titulo?el('span',{class:'x',text:m.titulo}):null
       ));
     });
     syncChecks(); updateOpenUi();
@@ -874,11 +876,20 @@ window.__GH=true;
     state.escala[k]=Object.assign({},cur,{obs:clean(v).slice(0,120)});
     persist(k);
   }
-  function setHora(m,v){
+  // horarios/{missa} guarda o que muda numa data: hora e nome. Fica aqui porque os acólitos podem ler esta coleção (a "escala" não).
+  function setHorario(m,campo,v){
     if(!state.db) return;
-    var ref=state.db.doc('horarios/'+m.key);
-    if(v){ state.horarios[m.key]={hora:v}; ref.set({hora:v}).catch(function(){ toast('Não foi possível salvar o horário.'); }); }
-    else { delete state.horarios[m.key]; ref.delete().catch(function(){}); }
+    var ref=state.db.doc('horarios/'+m.key), d=Object.assign({},state.horarios[m.key]);
+    if(v) d[campo]=v; else delete d[campo];
+    var vazio=!Object.keys(d).length;
+    if(vazio) delete state.horarios[m.key]; else state.horarios[m.key]=d;
+    (vazio?ref.delete():ref.set(d)).catch(function(){ toast('Não foi possível salvar a alteração da missa.'); });
+  }
+  function setNome(m,v){
+    if(!m.extra){ setHorario(m,'nome',v); return; }
+    var ex=Object.assign({},state.extras[m.id],{titulo:v});
+    state.extras[m.id]=ex;
+    state.db.doc('extras/'+m.id).set(ex).catch(function(){ toast('Não foi possível salvar o nome da missa.'); });
   }
 
   function massCard(m){
@@ -890,7 +901,7 @@ window.__GH=true;
     var filled = funcs.filter(function(f){return !f.opc && asg[f.id];}).length;
     var counts={}; funcs.forEach(function(f){ if(asg[f.id]) counts[asg[f.id]]=(counts[asg[f.id]]||0)+1; });
     var dupIds=Object.keys(counts).filter(function(k){return counts[k]>1;});
-    var title = m.extra
+    var title = m.titulo
       ? el('h3',{class:'raw',text:m.titulo},el('small',{text:DOWS[m.dow]+' '+dm(m.date)+' às '+hh}))
       : el('h3',{text:DOW[m.dow]+' '+dm(m.date)},el('small',{text:'às '+hh}));
     var pill;
@@ -907,6 +918,14 @@ window.__GH=true;
     var isOpen=state.openCards.has(m.key);
     var head=el('div',{class:'card-head',role:'button',tabindex:'0','aria-expanded':String(isOpen)},el('span',{class:'row',style:'gap:0;align-items:baseline'},el('span',{class:'chev','aria-hidden':'true',text:'\u25B8'}),title),tags);
     var card=el('div',{class:'card fold'+(meta.solene?' sol':'')+(isOpen?' open':'')}, head);
+
+    var ni=el('input',{type:'text',id:'n-'+m.key,value:m.titulo,maxlength:40,autocomplete:'off',placeholder:'Ex.: Missa das Crianças, Domingo de Ramos'});
+    ni.addEventListener('change',function(){
+      var v=clean(ni.value).slice(0,40);
+      if(!v&&m.extra){ toast('A missa extra precisa de um nome.'); ni.value=m.titulo; return; }
+      setNome(m,v); renderEscala(); buildSlots();
+    });
+    card.appendChild(el('div',{class:'field'},el('label',{class:'lab',for:'n-'+m.key,text:'Nome da missa (os acólitos veem junto com a data)'}),ni));
 
     var ids=sortedIds();
     var avail=ids.filter(function(id){ return state.disp[id].datas && state.disp[id].datas[m.key]; });
@@ -988,7 +1007,7 @@ window.__GH=true;
     hi.addEventListener('change',function(){
       var v=normHora(hi.value);
       if(!v){ toast('Horário inválido. Use, por exemplo, 19h30.'); hi.value=massHora(m); return; }
-      setHora(m,v===m.hora?'':v);
+      setHorario(m,'hora',v===m.hora?'':v);
       renderEscala(); buildSlots();
     });
     ctrl.appendChild(el('div',{class:'hh'},el('label',{class:'lab',for:'h-'+m.key,text:'Horário'}),hi));
@@ -1096,7 +1115,7 @@ window.__GH=true;
       var asg=meta.funcoes||{};
       if(!hasPublic(m)) return;
       var quando=cap(DOW[m.dow])+' '+dm(m.date)+' às '+massHora(m);
-      var lines=['*'+(m.extra?m.titulo+' - '+quando:quando)+'*'+(meta.solene?' (Missa solene)':'')];
+      var lines=['*'+(m.titulo?m.titulo+' - '+quando:quando)+'*'+(meta.solene?' (Missa solene)':'')];
       if(meta.obs) lines.push('Obs.: '+meta.obs);
       funcs.forEach(function(f){
         if(asg[f.id]) lines.push(f.nome+': '+nomeDe(asg[f.id]));
@@ -1212,7 +1231,7 @@ window.__GH=true;
       var oh=ol.length?ol.length*4.8+4:0;
       function drawObs(ox,oy){ doc.setFont('helvetica','italic'); doc.setFontSize(10); col(sol?GOLD:MUTE); ol.forEach(function(t,i){ doc.text(t,ox,oy+i*4.8); }); }
       if(sol){
-        var bandH=m.extra?27:20, rowH=8.2, total=bandH+oh+rows.length*rowH+5;
+        var bandH=m.titulo?27:20, rowH=8.2, total=bandH+oh+rows.length*rowH+5;
         ensure(total+8);
         stroke(GOLD); doc.setLineWidth(1); doc.rect(M,y,inner,total);
         doc.setLineWidth(.25); doc.rect(M+1.5,y+1.5,inner-3,total-3);
@@ -1221,9 +1240,9 @@ window.__GH=true;
         var lab='M I S S A   S O L E N E', lw2=doc.getTextWidth(lab);
         doc.text(lab,W/2,y+8,{align:'center'});
         cross(W/2-lw2/2-6,y+6.4,4.2,GOLDL); cross(W/2+lw2/2+6,y+6.4,4.2,GOLDL);
-        doc.setFontSize(m.extra?16:15); doc.setTextColor(255,255,255);
-        doc.text(m.extra?m.titulo:when,W/2,y+16,{align:'center'});
-        if(m.extra){ doc.setFont('helvetica','normal'); doc.setFontSize(10.5); col(GOLDL); doc.text(when,W/2,y+22.5,{align:'center'}); }
+        doc.setFontSize(m.titulo?16:15); doc.setTextColor(255,255,255);
+        doc.text(m.titulo||when,W/2,y+16,{align:'center'});
+        if(m.titulo){ doc.setFont('helvetica','normal'); doc.setFontSize(10.5); col(GOLDL); doc.text(when,W/2,y+22.5,{align:'center'}); }
         if(oh) drawObs(M+9,y+bandH+5);
         var ry=y+bandH+oh;
         rows.forEach(function(f,i){
@@ -1236,11 +1255,11 @@ window.__GH=true;
         });
         y+=total+10;
       } else {
-        var bh=m.extra?14:9, rh=7.5, tot=bh+oh+rows.length*rh+2;
+        var bh=m.titulo?14:9, rh=7.5, tot=bh+oh+rows.length*rh+2;
         ensure(tot+8);
         fill([232,243,236]); doc.rect(M,y,inner,bh,'F');
         doc.setFont('helvetica','bold'); doc.setFontSize(12.5); col(GREEN);
-        if(m.extra){
+        if(m.titulo){
           doc.text(m.titulo,M+3,y+5.8);
           doc.setFont('helvetica','normal'); doc.setFontSize(10); col(MUTE); doc.text(when,M+3,y+11);
         } else doc.text(when,M+3,y+6.3);
