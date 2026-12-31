@@ -556,8 +556,8 @@ window.__GH=true;
       cfg.forEach(function(ms){
         var h=normHora(ms.hora);
         if(ms.dow!==w||!h) return;
-        var k=cid+'_'+dk+'_'+hhmm(h);
-        out.push({key:k,com:cid,dow:w,date:new Date(c),hora:h,titulo:(state.horarios[k]||{}).nome||'',completa:!!ms.completa});
+        var k=cid+'_'+dk+'_'+hhmm(h), o=state.horarios[k]||{};
+        out.push({key:k,com:cid,dow:w,date:new Date(c),hora:h,titulo:o.nome||'',padrao:!!ms.completa,completa:o.tipo?o.tipo==='full':!!ms.completa});
       });
       c=addDays(c,1);
     }
@@ -780,7 +780,7 @@ window.__GH=true;
           clearTimeout(timer);
           var arr=missasDe(state.com).slice(); arr.splice(r.i,1); saveMissas(state.com,arr);
         });
-        var tg=el('button',{class:'btn small',type:'button',text:r.ms.completa?'Mudar para simples':'Mudar para completa'});
+        var tg=el('button',{class:'btn small',type:'button',text:r.ms.completa?'Mudar todas para simples':'Mudar todas para completa'});
         tg.addEventListener('click',function(){
           var arr=missasDe(state.com).slice();
           arr[r.i]=Object.assign({},arr[r.i],{completa:!arr[r.i].completa});
@@ -876,7 +876,7 @@ window.__GH=true;
     state.escala[k]=Object.assign({},cur,{obs:clean(v).slice(0,120)});
     persist(k);
   }
-  // horarios/{missa} guarda o que muda numa data: hora e nome. Fica aqui porque os acólitos podem ler esta coleção (a "escala" não).
+  // horarios/{missa} guarda o que muda numa data: hora, nome e tipo (full/simple). Fica aqui porque os acólitos podem ler esta coleção (a "escala" não).
   function setHorario(m,campo,v){
     if(!state.db) return;
     var ref=state.db.doc('horarios/'+m.key), d=Object.assign({},state.horarios[m.key]);
@@ -1011,14 +1011,16 @@ window.__GH=true;
       renderEscala(); buildSlots();
     });
     ctrl.appendChild(el('div',{class:'hh'},el('label',{class:'lab',for:'h-'+m.key,text:'Horário'}),hi));
+    var tgx=el('button',{class:'btn small',type:'button',text:m.completa?'Mudar só esta para simples':'Mudar só esta para completa'});
+    tgx.addEventListener('click',function(){
+      var nova=!m.completa;
+      if(!m.extra){ setHorario(m,'tipo',nova===m.padrao?'':(nova?'full':'simple')); renderEscala(); return; }
+      var ex=state.extras[m.id]||{};
+      state.db.doc('extras/'+m.id).set(Object.assign({},ex,{completa:nova}))
+        .catch(function(){ toast('Não foi possível alterar o tipo da escala.'); });
+    });
+    ctrl.appendChild(tgx);
     if(m.extra){
-      var tgx=el('button',{class:'btn small',type:'button',text:m.completa?'Mudar para simples':'Mudar para completa'});
-      tgx.addEventListener('click',function(){
-        var ex=state.extras[m.id]||{};
-        state.db.doc('extras/'+m.id).set(Object.assign({},ex,{completa:!m.completa}))
-          .catch(function(){ toast('Não foi possível alterar o tipo da escala.'); });
-      });
-      ctrl.appendChild(tgx);
       var del=el('button',{class:'btn small',type:'button',text:'Excluir missa'});
       var armed=false, timer;
       del.addEventListener('click',function(){
@@ -1065,7 +1067,7 @@ window.__GH=true;
       var dk=key(m.date);
       if(dk<hoje) return;
       var cur=state.escala[m.key]||{data:m.key,funcoes:{}}, f=Object.assign({},cur.funcoes), mudou=false;
-      var naMissa=function(id){ return Object.keys(f).some(function(k){ return f[k]===id; }); };
+      var naMissa=function(id){ return funcsOf(m).some(function(x){ return f[x.id]===id; }); };
       funcsOf(m).forEach(function(fn){
         if(fn.opc||f[fn.id]) return;
         var cand=Object.keys(state.disp).filter(function(id){
